@@ -1,0 +1,289 @@
+# Model Configuration
+# 
+# Comprehensive configuration for model training, updates, and algorithm selection.
+# This file controls all aspects of model behavior in Metrics AI.
+#
+# Sections:
+#   - model_update_frequencies: When to update models (delta training) - CURRENTLY USED
+#   - global: Global settings - CURRENTLY USED
+#   - model_selection: Enable/disable algorithms per model type - READY (functions exist, integration pending)
+#   - hyperparameters: Algorithm-specific tuning per model type - READY (functions exist, integration pending)
+#   - training: Training configuration - READY (functions exist, integration pending)
+#
+# NOTE: model_selection, hyperparameters, and training sections are defined but not yet
+# integrated into the training code. The functions exist in core/model_config.py but need
+# to be called from training/trainer.py, training/ensemble_wrapper.py, etc.
+
+# ============================================================================
+# UPDATE FREQUENCIES - Delta Training (CURRENTLY USED)
+# ============================================================================
+# Control when models are updated based on staleness.
+# Models are only updated if (now - last_update) >= update_frequency_days.
+
+model_update_frequencies:
+  # CPU models (Host CPU, Pod CPU, Cluster CPU)
+  # These use ensemble models (Prophet + ARIMA + LSTM + LightGBM)
+  cpu:
+    update_frequency_days: 7.0
+    description: "CPU usage patterns are stable (daily/weekly seasonality)"
+  
+  # Memory models (Host Memory, Pod Memory, Cluster Memory)
+  # These use ensemble models (Prophet + ARIMA + LSTM + LightGBM)
+  memory:
+    update_frequency_days: 7.0
+    description: "Memory usage patterns are stable (daily/weekly seasonality)"
+  
+  # I/O Network models (Disk I/O Wait, Network TX)
+  # These use ensemble models (Prophet + ARIMA + LSTM + LightGBM)
+  # Note: IONetworkCrisisProcessor uses only Prophet, but IONetworkEnsembleProcessor uses all algorithms
+  io:
+    update_frequency_days: 7.0
+    description: "I/O patterns follow workload patterns (relatively stable)"
+  
+  # Disk capacity models
+  # These use ONLY Prophet (no ARIMA, LSTM, or LightGBM)
+  disk:
+    update_frequency_days: 2.0
+    description: "Disk trends can change faster (new deployments, log growth)"
+  
+  # Unified correlated ensemble models
+  # These use ensemble models (Prophet + ARIMA + LSTM + LightGBM)
+  ensemble:
+    update_frequency_days: 7.0
+    description: "Ensemble models follow CPU/Memory patterns (stable)"
+
+# ============================================================================
+# GLOBAL SETTINGS (CURRENTLY USED)
+# ============================================================================
+
+global:
+  # Force update all models regardless of timestamp (for --delta-training --force)
+  force_update: false
+  
+  # Minimum age before first update (models without timestamp)
+  # Models without last_update timestamp are considered stale and will be updated
+  min_age_for_update_days: 0.0
+  
+  # Whether to update models that have never been updated (no timestamp)
+  update_models_without_timestamp: true
+
+# ============================================================================
+# MODEL SELECTION - Enable/Disable Algorithms Per Model Type
+# ============================================================================
+# Control which algorithms are used for each model type.
+# Disabled algorithms are skipped during training and prediction for that model type.
+# 
+# ACTUAL ALGORITHM USAGE (verified from code):
+#   - cpu: Prophet + ARIMA + LSTM + LightGBM (via ensemble models)
+#   - memory: Prophet + ARIMA + LSTM + LightGBM (via ensemble models)
+#   - io: Prophet + ARIMA + LSTM + LightGBM (IONetworkEnsembleProcessor uses all)
+#   - disk: ONLY Prophet (DiskProcessor uses only Prophet, no ensemble)
+#   - ensemble: Prophet + ARIMA + LSTM + LightGBM (all algorithms)
+#
+# STATUS: Functions exist (is_model_enabled) but not yet integrated into training code.
+# TODO: Integrate into training/trainer.py and training/ensemble_wrapper.py
+
+model_selection:
+  # CPU models - use all algorithms (via ensemble)
+  cpu:
+    prophet: true
+    arima: true
+    lstm: true
+    lightgbm: true
+  
+  # Memory models - use all algorithms (via ensemble)
+  memory:
+    prophet: true
+    arima: true
+    lstm: true
+    lightgbm: true
+  
+  # I/O Network models - use all algorithms (IONetworkEnsembleProcessor)
+  io:
+    prophet: true
+    arima: true
+    lstm: true
+    lightgbm: true
+  
+  # Disk models - ONLY Prophet (DiskProcessor uses only Prophet)
+  # Note: ARIMA, LSTM, LightGBM are not used for disk models
+  disk:
+    prophet: true
+    arima: false   # Not applicable (disk doesn't use ARIMA)
+    lstm: false    # Not applicable (disk doesn't use LSTM)
+    lightgbm: false  # Not applicable (disk doesn't use LightGBM)
+  
+  # Ensemble models - use all algorithms
+  ensemble:
+    prophet: true
+    arima: true
+    lstm: true
+    lightgbm: true
+
+# ============================================================================
+# HYPERPARAMETERS - Algorithm-Specific Tuning Per Model Type
+# ============================================================================
+# Fine-tune algorithm behavior per model type.
+# These override default values but can be overridden by code if needed.
+#
+# STATUS: Functions exist (get_hyperparameter) but not yet integrated into algorithm code.
+# TODO: Integrate into algorithms/prophet.py, algorithms/arima.py, etc.
+#
+# Current hardcoded values in code:
+#   - Prophet: daily_seasonality=True, weekly_seasonality=True, changepoint_prior_scale=0.05 (ensemble) or 0.2 (disk/io)
+#   - ARIMA: order=[2,1,0], seasonal=False, trend="c"
+#   - LSTM: sequence_length=60, epochs=10, batch_size=32, units=50, dropout=0.2, learning_rate=0.001
+#   - LightGBM: num_leaves=31, learning_rate=0.05, feature_fraction=0.9, bagging_fraction=0.8
+
+hyperparameters:
+  prophet:
+    # Default settings (used if model type not specified)
+    default:
+      daily_seasonality: true
+      weekly_seasonality: true
+      yearly_seasonality: false
+      changepoint_prior_scale: 0.05
+      n_changepoints: 25
+      mcmc_samples: 0
+    
+    # Model-specific overrides
+    cpu:
+      changepoint_prior_scale: 0.05
+      n_changepoints: 25
+    
+    memory:
+      changepoint_prior_scale: 0.05
+      n_changepoints: 25
+    
+    disk:
+      changepoint_prior_scale: 0.1   # More sensitive to changes (disk fills gradually)
+      n_changepoints: 15             # Fewer changepoints (mostly monotonic growth)
+    
+    io:
+      changepoint_prior_scale: 0.05
+      n_changepoints: 20             # Fewer changepoints (simpler patterns)
+  
+  arima:
+    default:
+      order: [2, 1, 0]  # (p, d, q)
+      seasonal: false
+      trend: "c"  # constant
+  
+  lstm:
+    default:
+      sequence_length: 60
+      epochs: 10
+      batch_size: 32
+      units: 50
+      dropout: 0.2
+      learning_rate: 0.001
+  
+  lightgbm:
+    default:
+      num_leaves: 31
+      learning_rate: 0.05
+      feature_fraction: 0.9
+      bagging_fraction: 0.8
+      bagging_freq: 5
+      min_data_in_leaf: 20
+      n_estimators: 100
+
+# ============================================================================
+# TRAINING CONFIGURATION
+# ============================================================================
+# Control training behavior, data splits, and training modes.
+#
+# STATUS: Functions exist (get_training_setting) but not yet integrated into training code.
+# TODO: Integrate into core/preprocessor.py and training/trainer.py
+#
+# Current hardcoded values in code:
+#   - train_fraction: 0.8 (80% train, 20% test)
+#   - min_data_points: 100
+#   - min_train_points: 50
+
+training:
+  # Train/test split
+  train_fraction: 0.8  # 80% train, 20% test
+  
+  # Minimum data requirements
+  min_data_points: 100  # Minimum points needed for training
+  min_train_points: 50  # Minimum points for training set
+  
+  # Lookback periods (in hours)
+  default_lookback_hours: 720  # 30 days default
+  forecast_lookback_hours: 336  # 14 days for forecast mode (optimized)
+  
+  # Feature engineering
+  feature_engineering:
+    temporal_features: true  # hour, day_of_week, month, is_weekend
+    cyclical_features: true  # sine/cosine encoding
+    lag_features: true  # lag_1, lag_3, lag_6, lag_12, lag_day
+    rolling_features: true  # rolling_mean_3, rolling_mean_6, rolling_mean_12
+  
+  # Backtesting
+  backtest:
+    enabled: true
+    test_days: 7  # Days to use for backtesting
+    calculate_metrics: true  # MAE, RMSE, SMAPE, Confidence
+
+# ============================================================================
+# ANOMALY DETECTION CONFIGURATION
+# ============================================================================
+# Control anomaly detection sensitivity and thresholds.
+# These settings help filter out noise and focus on meaningful anomalies.
+
+anomaly_detection:
+  # Bypass all thresholds for testing (shows all potential anomalies)
+  # Can also be set via --show-all-anomalies CLI flag
+  bypass_thresholds: false  # Set to true to ignore all thresholds and show all anomalies
+  
+  # Unified correlated model thresholds (for multi-metric composite scores)
+  unified:
+    # Minimum absolute deviation to consider (0.05 = 5%)
+    # Original hardcoded value was 0.05
+    min_abs_threshold: 0.05
+    # Minimum absolute value threshold - ignore anomalies if absolute value is below this
+    # This prevents alerts on tiny values even with high percentage deviations
+    # Set to 0 to disable (show all anomalies regardless of absolute value)
+    # Example: Set to 0.01 to ignore values < 1%
+    min_abs_value_threshold: 0  # 0 = disabled (show all anomalies - matches old behavior)
+    # Minimum percentage deviation to consider (0.50 = 50%)
+    # Original hardcoded value was 0.50
+    min_pct_deviation: 0.50
+    # Minimum mean percentage deviation (0.30 = 30%)
+    # Original hardcoded value was 0.30
+    min_mean_pct_deviation: 0.30
+    # Threshold for "concerning" values (0.70 = 70%)
+    # Original hardcoded value was 0.70
+    concerning_threshold: 0.70
+    # MAE threshold (0.10 = 10%)
+    mae_threshold: 0.10
+    # Baseline too small threshold (0.05 = 5%)
+    baseline_too_small_threshold: 0.05
+  
+  # Per-signal mode thresholds (for individual metrics)
+  per_signal:
+    # Ratio-based metrics (0-1 normalized)
+    ratio:
+      min_abs_threshold: 0.01  # 1% absolute deviation
+      min_abs_value_threshold: 0.01  # Ignore if value < 1%
+      min_pct_deviation: 0.50  # 50% deviation
+      min_mean_pct_deviation: 0.30  # 30% mean deviation
+      concerning_threshold: 0.05  # 5% is concerning
+      mae_threshold: 0.05  # 5% MAE
+      baseline_too_small_threshold: 0.01  # 1%
+    
+    # Absolute value metrics (bytes, MB/s, etc.)
+    absolute:
+      min_abs_threshold_multiplier: 5000000  # 5M units
+      min_pct_deviation: 0.50  # 50% deviation
+      min_mean_pct_deviation: 0.30  # 30% mean deviation
+      concerning_threshold_multiplier: 0.30  # 30% of signal threshold
+      mae_threshold_multiplier: 0.10  # 10% of signal threshold
+      baseline_too_small_threshold: 5000000  # 5M units
+  
+  # Anomaly score thresholds for severity classification
+  severity:
+    critical_threshold: 0.8  # Score > 0.8 = CRITICAL
+    warning_threshold: 0.5  # Score > 0.5 = WARNING
+    # Below warning_threshold = INFO
